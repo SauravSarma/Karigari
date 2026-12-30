@@ -11,6 +11,28 @@ import {
   STANDARD_SHIPPING_COST,
   STARTER_PRODUCTS,
 } from './src/data/catalog.ts';
+import {
+  isDecodedAdmin,
+  requireAdmin,
+  requireAuth,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import {
+  createOrderAtomic,
+  createProductRecord,
+  createReview,
+  createVendorRecord,
+  deleteProductRecord,
+  getOrCreateUser,
+  listOrdersForUser,
+  listProductReviews,
+  listProducts,
+  listVendors,
+  seedCatalogIfEmpty,
+  updateOrderStatusRecord,
+  updateProductRecord,
+  updateVendorRecord,
+} from './src/db/store.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -285,6 +307,454 @@ async function startServer() {
       res.status(500).json({ error: 'Unable to start Stripe Checkout session.' });
     }
   });
+
+  // --- PostgreSQL Marketplace API (Cloud SQL + Drizzle ORM) ---
+  const sanitizeSlugId = (raw: string, fallbackPrefix = 'item'): string =>
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || `${fallbackPrefix}-${Date.now().toString(36)}`;
+
+  const sanitizeSku = (raw: string): string =>
+    raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 32) || 'KG-GEN-001';
+
+  const craftCategorySchema = z.enum([
+    'Ceramics',
+    'Lighting',
+    'Textiles',
+    'Glassware',
+    'Woodwork',
+    'Sculpture',
+  ]);
+  const modelTypeSchema = z.enum(['vase', 'lamp', 'throw', 'carafe', 'bowl', 'arch']);
+  const productStatusSchema = z.enum(['active', 'low_stock', 'sold_out', 'archived']);
+  const orderStatusSchema = z.enum(['confirmed', 'preparing', 'shipped', 'delivered']);
+  const safeIdParamSchema = z.string().min(1).max(64).regex(/^[a-zA-Z0-9_-]+$/);
+
+  const createVendorSchema = z.object({
+    name: z.string().trim().min(2).max(80),
+    craft: z.string().trim().min(2).max(60),
+    location: z.string().trim().min(2).max(80),
+    foundedYear: z.number().int().min(1800).max(2030),
+    bio: z.string().trim().min(4).max(800),
+    monogram: z.string().trim().max(4).optional(),
+    specialty: z.string().trim().min(2).max(80),
+    leadTime: z.string().trim().min(2).max(40),
+    verified: z.boolean().optional(),
+    featured: z.boolean().optional(),
+  });
+
+  const updateVendorSchema = z.object({
+    name: z.string().trim().min(2).max(80),
+    craft: z.string().trim().min(2).max(60),
+    location: z.string().trim().min(2).max(80),
+    bio: z.string().trim().min(4).max(800),
+    specialty: z.string().trim().min(2).max(80),
+    leadTime: z.string().trim().min(2).max(40),
+  });
+
+  const createProductSchema = z.object({
+    sku: z.string().trim().min(2).max(32),
+    vendorId: safeIdParamSchema,
+    vendorName: z.string().trim().min(2).max(80),
+    name: z.string().trim().min(2).max(100),
+    category: craftCategorySchema,
+    price: z.number().positive().max(5000000),
+    stock: z.number().int().min(0).max(10000),
+    description: z.string().trim().min(4).max(1200),
+    materials: z.string().trim().min(2).max(200),
+    weightKg: z.number().positive().max(500),
+    widthCm: z.number().positive().max(500),
+    depthCm: z.number().positive().max(500),
+    heightCm: z.number().positive().max(500),
+    finishes: z.array(z.string().trim().min(1).max(60)).min(1).max(6),
+    imageUrl: z.string().trim().min(1).max(300),
+    modelType: modelTypeSchema,
+    featured: z.boolean().optional(),
+  });
+
+  const updateProductSchema = z.object({
+    name: z.string().trim().min(2).max(100).optional(),
+    sku: z.string().trim().min(2).max(32).optional(),
+    category: craftCategorySchema.optional(),
+    price: z.number().positive().max(5000000).optional(),
+    stock: z.number().int().min(0).max(10000).optional(),
+    description: z.string().trim().min(4).max(1200).optional(),
+    materials: z.string().trim().min(2).max(200).optional(),
+    weightKg: z.number().positive().max(500).optional(),
+    widthCm: z.number().positive().max(500).optional(),
+    depthCm: z.number().positive().max(500).optional(),
+    heightCm: z.number().positive().max(500).optional(),
+    featured: z.boolean().optional(),
+    status: productStatusSchema.optional(),
+  });
+
+  const createReviewSchema = z.object({
+    rating: z.number().int().min(1).max(5),
+    title: z.string().trim().min(2).max(100),
+    comment: z.string().trim().min(4).max(1000),
+  });
+
+  const createOrderSchema = z.object({
+    orderNumber: z.string().trim().min(3).max(32),
+    buyerName: z.string().trim().min(2).max(100),
+    buyerEmail: z.string().email().max(150),
+    shippingAddress: z.string().trim().min(4).max(200),
+    city: z.string().trim().min(2).max(80),
+    postalCode: z.string().trim().min(2).max(24),
+    country: z.string().trim().min(2).max(80),
+    items: z
+      .array(
+        z.object({
+          productId: safeIdParamSchema,
+          quantity: z.number().int().min(1).max(50),
+          selectedFinish: z.string().trim().min(1).max(60),
+        }),
+      )
+      .min(1)
+      .max(20),
+    paymentProvider: z.enum(['stripe_live', 'stripe_preview']),
+    paymentIntentId: z.string().trim().min(3).max(128),
+  });
+
+  // Public catalog reads
+  app.get('/api/db/vendors', async (_req: Request, res: Response) => {
+    try {
+      const items = await listVendors();
+      res.json({ vendors: items });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to fetch studios.',
+      });
+    }
+  });
+
+  app.get('/api/db/products', async (_req: Request, res: Response) => {
+    try {
+      const items = await listProducts();
+      res.json({ products: items });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to fetch products.',
+      });
+    }
+  });
+
+  app.get('/api/db/products/:productId/reviews', async (req: Request, res: Response) => {
+    const idCheck = safeIdParamSchema.safeParse(req.params.productId);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid product ID.' });
+      return;
+    }
+    try {
+      const items = await listProductReviews(idCheck.data);
+      res.json({ reviews: items });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to fetch reviews.',
+      });
+    }
+  });
+
+  // Authenticated user sync
+  app.post('/api/db/sync-user', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const decoded = req.user!;
+      const email = decoded.email ?? '';
+      const displayName =
+        (typeof decoded.name === 'string' && decoded.name) || email.split('@')[0] || 'Collector';
+      const userRecord = await getOrCreateUser(
+        decoded.uid,
+        email,
+        displayName,
+        isDecodedAdmin(decoded),
+      );
+      res.json({ user: { id: userRecord.id, uid: userRecord.uid, role: userRecord.role } });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to sync profile.',
+      });
+    }
+  });
+
+  // Authenticated review submission
+  app.post(
+    '/api/db/products/:productId/reviews',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      const idCheck = safeIdParamSchema.safeParse(req.params.productId);
+      const parsed = createReviewSchema.safeParse(req.body);
+      if (!idCheck.success || !parsed.success) {
+        res.status(400).json({ error: 'Invalid review details.' });
+        return;
+      }
+      try {
+        const decoded = req.user!;
+        const authorName = (
+          (typeof decoded.name === 'string' && decoded.name) ||
+          decoded.email?.split('@')[0] ||
+          'Verified Buyer'
+        ).slice(0, 80);
+        const reviewId = sanitizeSlugId(
+          `rev-${Date.now().toString(36)}-${decoded.uid.slice(0, 6)}`,
+          'rev',
+        );
+        const review = await createReview({
+          id: reviewId,
+          productId: idCheck.data,
+          authorId: decoded.uid,
+          authorName,
+          rating: parsed.data.rating,
+          title: parsed.data.title,
+          comment: parsed.data.comment,
+        });
+        res.status(201).json({ review });
+      } catch (error) {
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Unable to save review.',
+        });
+      }
+    },
+  );
+
+  // Authenticated order history & atomic placement
+  app.get('/api/db/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const decoded = req.user!;
+      const rows = await listOrdersForUser(decoded.uid, isDecodedAdmin(decoded));
+      res.json({ orders: rows });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to fetch orders.',
+      });
+    }
+  });
+
+  app.post('/api/db/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+    const parsed = createOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid order details.' });
+      return;
+    }
+    try {
+      const decoded = req.user!;
+      const orderId = sanitizeSlugId(
+        `ord-${Date.now().toString(36)}-${decoded.uid.slice(0, 6)}`,
+        'ord',
+      );
+      const order = await createOrderAtomic({
+        id: orderId,
+        orderNumber: parsed.data.orderNumber,
+        buyerId: decoded.uid,
+        buyerName: parsed.data.buyerName,
+        buyerEmail: parsed.data.buyerEmail,
+        shippingAddress: parsed.data.shippingAddress,
+        city: parsed.data.city,
+        postalCode: parsed.data.postalCode,
+        country: parsed.data.country,
+        items: parsed.data.items,
+        paymentProvider: parsed.data.paymentProvider,
+        paymentIntentId: parsed.data.paymentIntentId,
+      });
+      res.status(201).json({ order });
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Unknown product ID:')) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to place order.',
+      });
+    }
+  });
+
+  // Admin-only catalog & order management routes
+  app.post('/api/db/seed', requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await seedCatalogIfEmpty(req.user!.uid);
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to seed catalog.',
+      });
+    }
+  });
+
+  app.post('/api/db/vendors', requireAdmin, async (req: AuthRequest, res: Response) => {
+    const parsed = createVendorSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid studio details.' });
+      return;
+    }
+    try {
+      const slug = sanitizeSlugId(
+        `${parsed.data.name}-${Date.now().toString(36).slice(-4)}`,
+        'studio',
+      );
+      const monogram = (parsed.data.monogram || parsed.data.name.slice(0, 2))
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 4) || 'KG';
+      const vendor = await createVendorRecord({
+        id: slug,
+        ownerId: req.user!.uid,
+        name: parsed.data.name,
+        craft: parsed.data.craft,
+        location: parsed.data.location,
+        foundedYear: parsed.data.foundedYear,
+        bio: parsed.data.bio,
+        monogram,
+        specialty: parsed.data.specialty,
+        leadTime: parsed.data.leadTime,
+        verified: parsed.data.verified ?? true,
+        featured: parsed.data.featured ?? false,
+      });
+      res.status(201).json({ vendor });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to create studio.',
+      });
+    }
+  });
+
+  app.patch('/api/db/vendors/:vendorId', requireAdmin, async (req: AuthRequest, res: Response) => {
+    const idCheck = safeIdParamSchema.safeParse(req.params.vendorId);
+    const parsed = updateVendorSchema.safeParse(req.body);
+    if (!idCheck.success || !parsed.success) {
+      res.status(400).json({ error: 'Invalid studio update details.' });
+      return;
+    }
+    try {
+      const vendor = await updateVendorRecord(idCheck.data, parsed.data);
+      if (!vendor) {
+        res.status(404).json({ error: 'Studio not found.' });
+        return;
+      }
+      res.json({ vendor });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to update studio.',
+      });
+    }
+  });
+
+  app.post('/api/db/products', requireAdmin, async (req: AuthRequest, res: Response) => {
+    const parsed = createProductSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid product details.' });
+      return;
+    }
+    try {
+      const id = sanitizeSlugId(
+        `${parsed.data.name}-${Date.now().toString(36).slice(-4)}`,
+        'piece',
+      );
+      const product = await createProductRecord({
+        id,
+        sku: sanitizeSku(parsed.data.sku),
+        vendorId: parsed.data.vendorId,
+        vendorName: parsed.data.vendorName,
+        ownerId: req.user!.uid,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        price: parsed.data.price,
+        stock: parsed.data.stock,
+        description: parsed.data.description,
+        materials: parsed.data.materials,
+        weightKg: parsed.data.weightKg,
+        widthCm: parsed.data.widthCm,
+        depthCm: parsed.data.depthCm,
+        heightCm: parsed.data.heightCm,
+        finishes: parsed.data.finishes,
+        imageUrl: parsed.data.imageUrl,
+        modelType: parsed.data.modelType,
+        featured: Boolean(parsed.data.featured),
+      });
+      res.status(201).json({ product });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to create product.',
+      });
+    }
+  });
+
+  app.patch('/api/db/products/:productId', requireAdmin, async (req: AuthRequest, res: Response) => {
+    const idCheck = safeIdParamSchema.safeParse(req.params.productId);
+    const parsed = updateProductSchema.safeParse(req.body);
+    if (!idCheck.success || !parsed.success) {
+      res.status(400).json({ error: 'Invalid product update details.' });
+      return;
+    }
+    try {
+      const patch = {
+        ...parsed.data,
+        ...(parsed.data.sku !== undefined ? { sku: sanitizeSku(parsed.data.sku) } : {}),
+      };
+      const product = await updateProductRecord(idCheck.data, patch);
+      if (!product) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json({ product });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to update product.',
+      });
+    }
+  });
+
+  app.delete('/api/db/products/:productId', requireAdmin, async (req: AuthRequest, res: Response) => {
+    const idCheck = safeIdParamSchema.safeParse(req.params.productId);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid product ID.' });
+      return;
+    }
+    try {
+      const ok = await deleteProductRecord(idCheck.data);
+      if (!ok) {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      res.json({ deleted: true });
+    } catch (error) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to delete product.',
+      });
+    }
+  });
+
+  app.patch(
+    '/api/db/orders/:orderId/status',
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      const idCheck = safeIdParamSchema.safeParse(req.params.orderId);
+      const parsed = z.object({ status: orderStatusSchema }).safeParse(req.body);
+      if (!idCheck.success || !parsed.success) {
+        res.status(400).json({ error: 'Invalid order status update.' });
+        return;
+      }
+      try {
+        const result = await updateOrderStatusRecord(idCheck.data, parsed.data.status);
+        if (result.error === 'not_found') {
+          res.status(404).json({ error: 'Order not found.' });
+          return;
+        }
+        if (result.error === 'locked') {
+          res.status(409).json({ error: 'Delivered orders are locked and cannot be reverted.' });
+          return;
+        }
+        res.json({ order: result.order });
+      } catch (error) {
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Unable to update order status.',
+        });
+      }
+    },
+  );
 
   // Mount Vite middleware in dev, or static dist in production
   const isProduction = process.env.NODE_ENV === 'production';

@@ -118,7 +118,7 @@ export const STARTER_VENDORS: Vendor[] = [
     ownerId: 'system-atelier',
     name: 'Sonali Taat',
     craft: 'Muga & Eri Silk Weaving',
-    location: 'Sualkuchi, Assam',
+    location: 'Assam, India',
     foundedYear: 1954,
     bio: 'On timber verandahs along the Brahmaputra, women weavers of Sonali Taat guide golden GI-tagged Muga and unbleached Eri silk across hand-pegged taat-xaal looms, drawing quiet geometric borders from Assamese gamosa and jaapi motifs.',
     monogram: 'ST',

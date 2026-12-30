@@ -136,8 +136,14 @@ export function ShopView({
     if (focusedVendorId) {
       return filteredVendors.find((v) => v.id === focusedVendorId) || filteredVendors[0];
     }
+    if (activeRegion === 'All') {
+      return (
+        filteredVendors.find((v) => v.id === 'sualkuchi-silk-guild') ||
+        filteredVendors[0]
+      );
+    }
     return filteredVendors[0];
-  }, [filteredVendors, focusedVendorId]);
+  }, [filteredVendors, focusedVendorId, activeRegion]);
 
   const scrollToCollection = (nextSort?: SortOption) => {
     if (nextSort) setSortBy(nextSort);
