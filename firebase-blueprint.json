@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Public profile for a handmade craft studio or independent maker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "craft": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "foundedYear": { "type": "integer" },
+        "bio": { "type": "string", "minLength": 10, "maxLength": 800 },
+        "monogram": { "type": "string", "minLength": 1, "maxLength": 4 },
+        "specialty": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "leadTime": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "craft", "location", "foundedYear", "bio", "monogram", "specialty", "leadTime", "rating", "reviewCount", "verified", "featured", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "A handcrafted item available for purchase and AR visualization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "vendorId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Ceramics", "Lighting", "Textiles", "Glassware", "Woodwork", "Sculpture"] },
+        "price": { "type": "number" },
+        "stock": { "type": "integer" },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "materials": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "weightKg": { "type": "number" },
+        "widthCm": { "type": "number" },
+        "depthCm": { "type": "number" },
+        "heightCm": { "type": "number" },
+        "finishes": { "type": "array" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "modelType": { "type": "string", "enum": ["vase", "lamp", "throw", "carafe", "bowl", "arch"] },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "low_stock", "sold_out", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sku", "vendorId", "vendorName", "ownerId", "name", "category", "price", "stock", "description", "materials", "weightKg", "widthCm", "depthCm", "heightCm", "finishes", "imageUrl", "modelType", "rating", "reviewCount", "featured", "status", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified customer review for a specific handmade product.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rating": { "type": "integer" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "verifiedPurchase": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "authorId", "authorName", "rating", "title", "comment", "verifiedPurchase", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Private customer order and Stripe payment record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "buyerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "buyerEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "shippingAddress": { "type": "string", "minLength": 4, "maxLength": 200 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "postalCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "itemCount": { "type": "integer" },
+        "summaryText": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "subtotal": { "type": "number" },
+        "shipping": { "type": "number" },
+        "total": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "INR"] },
+        "paymentProvider": { "type": "string", "enum": ["stripe_live", "stripe_preview"] },
+        "paymentIntentId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["confirmed", "preparing", "shipped", "delivered"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderNumber", "buyerId", "buyerName", "buyerEmail", "shippingAddress", "city", "postalCode", "country", "itemCount", "summaryText", "subtotal", "shipping", "total", "currency", "paymentProvider", "paymentIntentId", "status", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public account metadata without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["customer", "vendor"] },
+        "vendorId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Public handmade craft studio profiles."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catalog of handmade crafts and live stock levels."
+    },
+    "/products/{productId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer reviews for each product."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer order receipts restricted to buyer and admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user account metadata."
+    }
+  }
+}
