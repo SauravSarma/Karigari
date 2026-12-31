@@ -3,7 +3,7 @@ services:
     name: karigari-storefront
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build
     startCommand: npm start
     healthCheckPath: /api/stripe/config
     autoDeploy: true
